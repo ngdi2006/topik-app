@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 
 
-import { getBankConfig, generateBankQR } from '@/lib/sepay-bank'
+import { getBankConfig } from '@/lib/sepay-bank'
+import { generateBankQR } from '@/lib/vietqr'
 
 export async function POST(request: NextRequest) {
   try {
@@ -40,7 +41,7 @@ export async function POST(request: NextRequest) {
     if (unresolvedTransaction) {
       return NextResponse.json({
         transaction: unresolvedTransaction,
-        qr_code_url: unresolvedTransaction.qr_code_url,
+        qr_code_url: await generateBankQR(unresolvedTransaction.amount_vnd, unresolvedTransaction.transaction_code, bank),
         bank_info: {
           bank_name: bank.bankName,
           account_no: bank.accountNo,
@@ -55,7 +56,7 @@ export async function POST(request: NextRequest) {
     // 10 alphanumeric characters. Keeping this canonical format lets SePay
     // populate its dedicated `code` field instead of only preserving content.
     const transactionCode = `SEVQR${crypto.randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`
-    const qrCodeUrl = generateBankQR(plan.price_vnd, transactionCode, bank)
+    const qrCodeUrl = await generateBankQR(plan.price_vnd, transactionCode, bank)
 
     const { data: transaction, error } = await createAdminClient().from('payment_transactions').insert({
       receiver_account: bank.accountNo, receiver_bin: bank.bankId,

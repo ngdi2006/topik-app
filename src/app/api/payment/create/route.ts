@@ -2,7 +2,8 @@ import { createAdminClient } from '@/lib/supabase/admin'
 import { createClient } from '@/lib/supabase/server'
 import { NextRequest, NextResponse } from 'next/server'
 
-import { getBankConfig, generateBankQR } from '@/lib/sepay-bank'
+import { getBankConfig } from '@/lib/sepay-bank'
+import { generateBankQR } from '@/lib/vietqr'
 
 
 export async function POST(request: NextRequest) {
@@ -39,7 +40,7 @@ export async function POST(request: NextRequest) {
         const transactionCode = `SEVQR${crypto.randomUUID().replaceAll('-', '').slice(0, 10).toUpperCase()}`
 
         // Generate QR code
-        const qrCodeUrl = generateBankQR(pkg.price_vnd, transactionCode, bankConfig)
+        const qrCodeUrl = await generateBankQR(pkg.price_vnd, transactionCode, bankConfig)
 
         // Create transaction record
         const { data: transaction, error: txError } = await createAdminClient()

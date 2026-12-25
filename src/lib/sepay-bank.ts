@@ -71,9 +71,3 @@ export function legacyBankConfig() {
         accountName
     }
 }
-
-export function generateBankQR(amount: number, transactionCode: string, bankConfig: Pick<ReturnType<typeof getBankConfig>, 'bankId' | 'accountNo' | 'accountName'>) {
-    const accountName = encodeURIComponent(bankConfig.accountName)
-
-    return `https://img.vietqr.io/image/${bankConfig.bankId}-${bankConfig.accountNo}-compact2.png?amount=${amount}&addInfo=${transactionCode}&accountName=${accountName}`
-}

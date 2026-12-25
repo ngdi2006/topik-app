@@ -1,19 +1,29 @@
 diff --git a/src/app/api/textbooks/shop/route.ts b/src/app/api/textbooks/shop/route.ts
-index 7eaf84bd3..65a8d957b 100644
+index 7eaf84bd3..00a5bae5c 100644
 --- a/src/app/api/textbooks/shop/route.ts
 +++ b/src/app/api/textbooks/shop/route.ts
-@@ -13,7 +13,14 @@ export async function GET(request: NextRequest) {
+@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
+ import { z } from 'zod'
+ import { createClient } from '@/lib/supabase/server'
+ import { createAdminClient } from '@/lib/supabase/admin'
+-import { getBankConfig, generateBankQR } from '@/lib/sepay-bank'
++import { getBankConfig } from '@/lib/sepay-bank'
++import { generateBankQR } from '@/lib/vietqr'
+ import { canonicalShippingRecipient } from '@/lib/shipping/address.server'
+ const schema = z.object({ bookId: z.string().uuid(), kind: z.enum(['digital','physical']), requestId: z.string().uuid(), recipient: z.object({ name:z.string().trim().max(120), phone:z.string().trim().max(20), addressLine:z.string().trim().max(300),provinceCode:z.string().max(2),wardCode:z.string().max(5) }).optional() })
+ export async function GET(request: NextRequest) {
+@@ -13,7 +14,14 @@ export async function GET(request: NextRequest) {
    if(id){if(!z.string().uuid().safeParse(id).success)return NextResponse.json({error:'Mã đơn không hợp lệ'},{status:400});q=q.eq('id',id)}
    const {data,error}=await q
    if(error)return NextResponse.json({error:'Chưa tải được đơn sách. Vui lòng thử lại sau.'},{status:503})
 -  return NextResponse.json({orders:data?.map(o=>({...o,qr_code_url:generateBankQR(o.amount_vnd,o.transaction_code,{accountNo:o.bank_account,bankId:o.bank_id,bankName:o.bank_name,bankCode:o.bank_id,accountName:o.bank_account_name})}))},{headers:{'Cache-Control':'private, no-store'}})
 +  let bank: ReturnType<typeof getBankConfig> | undefined
 +  try { bank = getBankConfig() } catch { /* Keep history available without issuing a QR. */ }
-+  const orders = data?.map(o => {
++  const orders = await Promise.all((data ?? []).map(async o => {
 +    const retired = o.payment_status === 'pending' && (!bank || o.bank_id !== bank.bankId || o.bank_account !== bank.accountNo)
 +    return {...o, retired, qr_code_url: bank && !retired && o.payment_status === 'pending'
-+      ? generateBankQR(o.amount_vnd, o.transaction_code, bank) : null}
-+  })
++      ? await generateBankQR(o.amount_vnd, o.transaction_code, bank) : null}
++  }))
 +  return NextResponse.json({orders},{headers:{'Cache-Control':'private, no-store'}})
  }
  export async function POST(request: NextRequest){

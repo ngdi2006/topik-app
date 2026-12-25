@@ -224,6 +224,7 @@ export function PaymentModal({ open, onClose, onSuccess }: PaymentModalProps) {
                             <div className="p-2 bg-white rounded-xl shadow-sm">
                                 <Image
                                     src={qrCodeUrl}
+                                    unoptimized
                                     alt="QR Code thanh toán"
                                     width={200}
                                     height={200}

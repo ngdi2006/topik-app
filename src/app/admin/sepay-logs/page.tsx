@@ -12,6 +12,9 @@ interface SepayLog {
     gateway: string | null
     transaction_date: string | null
     account_number: string | null
+    sub_account: string | null
+    product: string | null
+    learner_id: string | null
     reference_number: string | null
     amount_in: number
     content: string
@@ -23,12 +26,12 @@ interface SepayLog {
 }
 
 const FILTERS = [
-    { value: 'all', label: 'Tat ca' },
-    { value: 'completed', label: 'Da kich hoat' },
-    { value: 'no_transaction_code', label: 'Thieu ma' },
-    { value: 'transaction_not_found', label: 'Khong khop' },
-    { value: 'amount_mismatch', label: 'Sai tien' },
-    { value: 'error', label: 'Loi' }
+    { value: 'all', label: 'Tất cả' },
+    { value: 'completed', label: 'Đã xử lý' },
+    { value: 'no_transaction_code', label: 'Thiếu mã' },
+    { value: 'transaction_not_found', label: 'Không khớp' },
+    { value: 'amount_mismatch', label: 'Sai tiền' },
+    { value: 'error', label: 'Cần kiểm tra' }
 ]
 
 function formatPrice(price: number) {
@@ -54,15 +57,15 @@ function getStatusBadge(log: Pick<SepayLog, 'status' | 'message'>) {
     const status = log.status
     switch (status) {
         case 'completed':
-            return <Badge className="bg-emerald-500 gap-1"><CheckCircle className="w-3 h-3" />Da kich hoat</Badge>
+            return <Badge className="bg-emerald-500 gap-1"><CheckCircle className="w-3 h-3" />Đã xử lý</Badge>
         case 'no_transaction_code':
-            return <Badge variant="destructive" className="gap-1"><SearchX className="w-3 h-3" />Thieu ma</Badge>
+            return <Badge variant="destructive" className="gap-1"><SearchX className="w-3 h-3" />Thiếu mã</Badge>
         case 'transaction_not_found':
-            return <Badge variant="outline" className="gap-1"><SearchX className="w-3 h-3" />Khong khop</Badge>
+            return <Badge variant="outline" className="gap-1"><SearchX className="w-3 h-3" />Không khớp</Badge>
         case 'amount_mismatch':
-            return <Badge variant="destructive" className="gap-1"><AlertTriangle className="w-3 h-3" />Sai tien</Badge>
+            return <Badge variant="destructive" className="gap-1"><AlertTriangle className="w-3 h-3" />Sai tiền</Badge>
         case 'error':
-            return <Badge variant="destructive" className="gap-1"><AlertTriangle className="w-3 h-3" />Loi</Badge>
+            return <Badge variant="destructive" className="gap-1"><AlertTriangle className="w-3 h-3" />Cần kiểm tra</Badge>
         default:
             return <Badge variant="outline" className="gap-1"><Clock className="w-3 h-3" />{status}</Badge>
     }
@@ -202,10 +205,11 @@ export default function SepayLogsPage() {
                                     <p className="break-words rounded-md bg-muted px-3 py-2">{log.content || '-'}</p>
                                 </div>
                                 <div className="grid gap-2 md:grid-cols-3 text-xs text-muted-foreground">
-                                    <p>Tai khoan: <span className="text-foreground">{log.account_number || '-'}</span></p>
+                                    <p>Tài khoản: <span className="text-foreground">{log.account_number || '-'}{log.sub_account && ' · VA ' + log.sub_account}</span></p>
                                     <p>Gateway: <span className="text-foreground">{log.gateway || '-'}</span></p>
                                     <p>Thoi gian GD: <span className="text-foreground">{log.transaction_date || '-'}</span></p>
                                 </div>
+                                {log.product && <p className="text-sm break-all">{({exam_credit:'Gói thi', interview_subscription:'Vòng 2',digital:'Sách online',physical:'Sách giấy'} as Record<string,string>)[log.product] || log.product} · Học viên {log.learner_id}</p>}
                                 {log.message && (
                                     <p className="text-sm font-medium text-amber-700">{log.message}</p>
                                 )}

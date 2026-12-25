@@ -1,0 +1,3 @@
+export const bookMoney=(v:number)=>new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND'}).format(v)
+export type BookOrder={id:string;user_id:string;user_name?:string;paid_at?:string|null;book_id:string;book_title:string;kind:'physical'|'digital';amount_vnd:number;shipping_fee:number;digital_days:number|null;payment_status:string;delivery_status:string;transaction_code:string;recipient_name:string|null;phone:string|null;address:string|null;tracking_code:string|null;bank_account:string;bank_account_name:string;bank_name:string;retired?:boolean;qr_code_url:string|null;created_at:string}
+export const deliveryLabels:Record<string,string>={new:'Chờ chuẩn bị sách',packing:'Đang đóng gói',shipped:'Đang giao',delivered:'Đã giao'}

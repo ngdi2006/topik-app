@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { Suspense, useCallback, useState, useEffect } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -10,6 +11,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { AlertTriangle, CheckCircle, XCircle, Clock, Loader2, User, Package, DollarSign } from 'lucide-react'
 import { toast } from 'sonner'
+import { BookOrdersAdmin } from '@/components/admin/BookOrdersAdmin'
 
 interface Transaction {
     id: string
@@ -45,7 +47,22 @@ interface Transaction {
     } | null
 }
 
+function BookOrderLinkSync({ onOpen }: { onOpen: (id: string | null) => void }) {
+    const query = useSearchParams()
+    const tab = query.get('tab'), order = query.get('order')
+    useEffect(() => { if (tab === 'books') onOpen(order) }, [tab, order, onOpen])
+    return null
+}
+
 export default function AdminPaymentsPage() {
+    const [totals,setTotals] = useState<{
+        today:number;month:number;total:number;products:Record<string,number>
+        pending:number;review:number;unactivated:number
+    } | null>(null)
+    const [showBooks, setShowBooks] = useState(false)
+    const [bookOrderId, setBookOrderId] = useState<string | null>(null)
+    const openBookOrder = useCallback((id: string | null) => { setShowBooks(true); setBookOrderId(id) }, [])
+    const bookOrderLink = <Suspense fallback={null}><BookOrderLinkSync onOpen={openBookOrder} /></Suspense>
     const [activeTab, setActiveTab] = useState<'pending' | 'completed' | 'failed'>('pending')
     const [transactions, setTransactions] = useState<Transaction[]>([])
     const [loading, setLoading] = useState(true)
@@ -63,6 +80,8 @@ export default function AdminPaymentsPage() {
     const fetchTransactions = async (status: string) => {
         try {
             setLoading(true)
+            void fetch('/api/admin/payments?summary=totals',{cache:'no-store'})
+                .then(r=>r.ok?r.json():null).then(t=>setTotals(t?.products?t:null)).catch(()=>setTotals(null))
             const res = await fetch(`/api/admin/payments?status=${status}`)
             if (res.ok) {
                 const data = await res.json()
@@ -141,13 +160,29 @@ export default function AdminPaymentsPage() {
         }
     }
 
+    if (showBooks) return <div className="space-y-6">{bookOrderLink}<h1 className="text-2xl font-bold">Quản lý thanh toán</h1><div className="flex gap-2"><Button variant="outline" onClick={()=>setShowBooks(false)}>Lượt thi & Vòng 2</Button><Button>Đơn sách</Button></div><BookOrdersAdmin orderId={bookOrderId} onClearOrder={()=>{setBookOrderId(null);window.history.replaceState(null,"","/admin/payments?tab=books")}} /></div>
     return (
         <div className="space-y-6">
+            {bookOrderLink}
+            <div className="flex gap-2"><Button>Lượt thi & Vòng 2</Button><Button variant="outline" onClick={()=>setShowBooks(true)}>Đơn sách</Button></div>
             <div>
                 <h1 className="text-3xl font-bold tracking-tight">Quản lý thanh toán</h1>
                 <p className="text-muted-foreground">Đối soát giao dịch, xác định tài khoản và kích hoạt quyền đã mua.</p>
             </div>
 
+            {totals && <section className="space-y-3 rounded-xl border p-4 text-sm">
+                <h2 className="font-semibold">Doanh thu đã xác nhận · gồm đơn sách</h2>
+                <div className="grid gap-3 sm:grid-cols-3">
+                    {([['Hôm nay',totals.today],['Tháng này',totals.month],['Tổng cộng',totals.total]] as const).map(([name,value])=>
+                        <div key={name} className="rounded-lg bg-muted p-3">{name}<strong className="block text-lg">{formatPrice(value)}</strong></div>)}
+                </div>
+                <div className="flex flex-wrap gap-x-5 gap-y-1">
+                    <b>Tháng này</b>
+                    {Object.entries({exam_credit:'Gói thi',interview_subscription:'Vòng 2',digital:'Sách online',physical:'Sách giấy'}).map(([key,name])=>
+                        <span key={key}>{name} · {formatPrice(totals.products[key] || 0)}</span>)}
+                </div>
+                <p>{totals.pending} đơn chờ thanh toán · <a className="underline" href="/admin/sepay-logs">{totals.review} giao dịch cần đối soát</a> · {totals.unactivated} gói vòng 2 đã trả tiền chờ kích hoạt</p>
+            </section>}
             {activeTab === 'pending' && paidButNotActivatedCount > 0 ? (
                 <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-amber-950" role="status">
                     <AlertTriangle className="mt-0.5 size-5 shrink-0 text-amber-600" aria-hidden="true" />
@@ -156,7 +191,7 @@ export default function AdminPaymentsPage() {
                             {paidButNotActivatedCount} giao dịch đã nhận tiền nhưng chưa kích hoạt
                         </p>
                         <p className="mt-0.5 text-sm text-amber-800">
-                            Kiểm tra tài khoản và thông tin webhook bên dưới, sau đó chọn “Kích hoạt”.
+                            Đối chiếu sao kê, tài khoản nhận, số tiền và mã đơn. Chỉ kích hoạt khi đã xác minh và chưa dùng giao dịch cho đơn khác.
                         </p>
                     </div>
                 </div>

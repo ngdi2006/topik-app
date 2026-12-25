@@ -5,6 +5,7 @@ import { Check, Loader2, QrCode, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 
+
 type Plan = { id: string; name: string; duration_days: number; price_vnd: number }
 type Payment = { transaction: { transaction_code: string }; qr_code_url: string; bank_info: { bank_name: string; account_no: string; account_name: string; amount: number; content: string } }
 
@@ -118,9 +119,11 @@ export function InterviewSubscriptionDialog({ open, onOpenChange }: { open: bool
             <img alt="Mã QR thanh toán gói Phỏng vấn Vòng 2" className="mx-auto w-full max-w-[220px] rounded-2xl border" src={payment.qr_code_url} />
             <div className="space-y-2 rounded-2xl bg-slate-50 p-4 text-sm">
               <div className="flex items-center gap-2 font-bold text-blue-700"><QrCode className="size-4" /> Quét QR để thanh toán</div>
+              <p><b>Ngân hàng:</b> {payment.bank_info.bank_name} · {payment.bank_info.account_no}</p>
+              <p><b>Chủ tài khoản:</b> {payment.bank_info.account_name}</p>
               <p><b>Số tiền:</b> {payment.bank_info.amount.toLocaleString('vi-VN')}đ</p>
               <p><b>Nội dung:</b> <span className="font-mono font-bold">{payment.bank_info.content}</span></p>
-              <p className="text-xs leading-5 text-slate-500">Giữ nguyên nội dung chuyển khoản. SePay sẽ tự kích hoạt và cộng dồn thời hạn sau khi ngân hàng xác nhận.</p>
+              <p className="text-xs leading-5 text-slate-500">Giữ nguyên nội dung chuyển khoản. Quyền học sẽ tự kích hoạt và cộng dồn thời hạn sau khi thanh toán được xác nhận.</p>
             </div>
           </div>
         ) : (

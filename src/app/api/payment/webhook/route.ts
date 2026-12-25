@@ -1,282 +1,79 @@
 import { createAdminClient } from '@/lib/supabase/admin'
+import { authenticated, legacyAuthenticated, matchReceiver, paymentCode } from '@/lib/sepay-webhook'
 import { NextRequest, NextResponse } from 'next/server'
 
-// SePay webhook payload structure (based on common Vietnamese payment gateway patterns)
-interface SePayWebhookPayload {
-    id: string
-    gateway: string
-    transaction_date: string
-    account_number?: string
-    sub_account?: string
-    amount_in?: number
-    amount_out?: number
-    transferAmount?: number
-    transferType?: string
-    accumulated?: number
-    code?: string
-    transaction_content?: string
-    content?: string
-    reference_number?: string
-    referenceCode?: string
-    body?: string
+const messages: Record<string,string> = {
+    completed: 'Đã nhận tiền và cập nhật đơn hàng.',
+    duplicate: 'SePay gửi lại giao dịch đã xử lý. Không cấp quyền lần hai.',
+    legacy_review: 'Tài khoản cũ. Đối soát với sao kê trước khi xử lý.',
+    receiver_review: 'Cần đối soát tài khoản nhận, VA hoặc thông tin đơn cũ.',
+    amount_mismatch: 'Số tiền nhận khác số tiền trên đơn.',
+    transaction_not_found: 'Không tìm thấy đơn tương ứng.',
+    event_conflict: 'Mã giao dịch ngân hàng đã dùng cho đơn khác.',
+    order_review: 'Đơn không còn chờ thanh toán. Kiểm tra khoản tiền mới.',
+    no_transaction_code: 'Thiếu mã đơn hoặc có nhiều mã khác nhau.',
+    invalid_event: 'Thiếu mã giao dịch, số tiền hoặc chiều giao dịch không hợp lệ.',
+    not_incoming: 'Bỏ qua giao dịch tiền ra.'
 }
-
-type WebhookLogStatus =
-    | 'received'
-    | 'not_incoming'
-    | 'no_transaction_code'
-    | 'transaction_not_found'
-    | 'amount_mismatch'
-    | 'completed'
-    | 'error'
-
-function extractTransactionCodeCandidates(parsedCode: string | undefined, content: string) {
-    const candidates: string[] = []
-    const addCandidate = (value: string) => {
-        const normalized = value.trim().toUpperCase()
-        if (/^(SEVQR|TOPIK)[A-Z0-9]+$/.test(normalized) && !candidates.includes(normalized)) {
-            candidates.push(normalized)
-        }
-    }
-
-    // The code parsed by SePay can be shorter than the code embedded in the
-    // bank transfer content. Read the content first so the complete code wins.
-    for (const match of content.matchAll(/(?:SEVQR|TOPIK)[A-Z0-9]+/gi)) {
-        addCandidate(match[0])
-    }
-    if (parsedCode) addCandidate(parsedCode)
-
-    return candidates
-}
-
-async function writeWebhookLog(
-    supabase: ReturnType<typeof createAdminClient>,
-    payload: SePayWebhookPayload,
-    details: {
-        status: WebhookLogStatus
-        amount?: number
-        content?: string
-        transactionCode?: string | null
-        matchedTransactionId?: string | null
-        message?: string
-    }
-) {
-    const { error } = await supabase
-        .from('sepay_webhook_logs')
-        .insert({
-            sepay_id: payload.id || null,
-            gateway: payload.gateway || null,
-            transaction_date: payload.transaction_date || null,
-            account_number: payload.account_number || null,
-            reference_number: payload.reference_number || payload.referenceCode || null,
-            amount_in: details.amount || 0,
-            content: details.content || payload.transaction_content || payload.content || '',
-            transaction_code: details.transactionCode || null,
-            matched_transaction_id: details.matchedTransactionId || null,
-            status: details.status,
-            message: details.message || null,
-            payload
-        })
-
-    // Keep payment processing alive even if the optional audit table has not
-    // been migrated yet.
-    if (error) {
-        console.warn('Failed to write SePay webhook log:', error.message)
-    }
-}
+const ack = () => NextResponse.json({success:true})
+const str = (value: unknown) => typeof value === 'string' ? value.trim() : ''
 
 export async function POST(request: NextRequest) {
-    let payload: SePayWebhookPayload | null = null
-    let supabase: ReturnType<typeof createAdminClient> | null = null
-
     try {
-        // Verify API key from SePay
-        const authHeader = request.headers.get('authorization') || ''
-        const xApiKey = request.headers.get('x-api-key') || ''
-        
-        let apiKey = xApiKey
-        if (!apiKey && authHeader) {
-            // Extract token regardless of prefix (Bearer, Apikey, etc.)
-            const parts = authHeader.split(' ')
-            apiKey = parts.length === 2 ? parts[1] : authHeader
+        const raw = await request.text()
+        // A separate legacy URL is audit-only and cannot call the settlement RPC.
+        const legacy = new URL(request.url).searchParams.get('legacy') === '1'
+        const valid = legacy ? process.env.SEPAY_LEGACY_REVIEW === '1' && legacyAuthenticated(request.headers)
+            : authenticated(request.headers, raw)
+        if (!valid) return NextResponse.json({success:false},{status:401})
+        const body = JSON.parse(raw)
+        if (!body || typeof body !== 'object' || Array.isArray(body)) return NextResponse.json({success:false},{status:400})
+        const db = createAdminClient()
+        const main = str(body.accountNumber ?? body.account_number)
+        const va = str(body.subAccount ?? body.sub_account)
+        const gateway = str(body.gateway)
+        const content = str(body.content ?? body.transaction_content)
+        const code = paymentCode(content, str(body.code))
+        const event = Number.isSafeInteger(body.id) ? String(body.id) : str(body.id)
+        const amount = body.transferAmount ?? body.amount_in
+        const direction = str(body.transferType).toLowerCase() ||
+            (body.amount_in > 0 && !body.amount_out ? 'in' : '')
+        let status = ''
+        let result
+        if (direction === 'out') status = 'not_incoming'
+        else if (direction !== 'in' || !Number.isSafeInteger(amount) || amount <= 0 || !/^[1-9][0-9]*$/.test(event))
+            status = 'invalid_event'
+        else if (legacy) {
+            if (!main || main !== process.env.SEPAY_ACCOUNT_NUMBER?.trim()) return NextResponse.json({success:false},{status:403})
+            status = 'legacy_review'
         }
-
-        if (!apiKey || apiKey !== process.env.SEPAY_API_KEY) {
-            console.error('Invalid API key received. Expected:', process.env.SEPAY_API_KEY?.substring(0, 5) + '...', 'Got:', apiKey?.substring(0, 5) + '...')
-            return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-        }
-
-        payload = await request.json()
-        const webhookPayload = payload as SePayWebhookPayload
-        supabase = createAdminClient()
-
-        // Support both v1 and v2 payload formats from SePay
-        const amount = webhookPayload.amount_in !== undefined ? webhookPayload.amount_in : (webhookPayload.transferAmount || 0)
-        const content = webhookPayload.transaction_content || webhookPayload.content || ''
-        const transferType = webhookPayload.transferType || (webhookPayload.amount_in !== undefined && webhookPayload.amount_in > 0 ? 'in' : 'out')
-
-        console.log('SePay webhook received:', {
-            id: webhookPayload.id,
-            amount: amount,
-            content: content
-        })
-
-        // Only process incoming transfers
-        if (amount <= 0 || (webhookPayload.transferType && webhookPayload.transferType.toLowerCase() !== 'in')) {
-            await writeWebhookLog(supabase, webhookPayload, {
-                status: 'not_incoming',
-                amount,
-                content,
-                message: `Ignored transfer type: ${transferType}`
-            })
-            return NextResponse.json({ message: 'Not an incoming transfer' }, { status: 200 })
-        }
-
-        const transactionCodeCandidates = extractTransactionCodeCandidates(webhookPayload.code, content)
-        if (transactionCodeCandidates.length === 0) {
-            console.log('No transaction code found in content:', content)
-            await writeWebhookLog(supabase, webhookPayload, {
-                status: 'no_transaction_code',
-                amount,
-                content,
-                message: 'No SEVQR/TOPIK transaction code found in transfer content'
-            })
-            return NextResponse.json({ message: 'No transaction code found' }, { status: 200 })
-        }
-
-        console.log('Found transaction code candidates:', transactionCodeCandidates)
-
-        // Match every candidate against the database instead of trusting SePay's
-        // parsed code. Some banks append metadata directly after the payment code,
-        // causing SePay to return only a shortened prefix.
-        const { data: matchingTransactions, error: findError } = await supabase
-            .from('payment_transactions')
-            .select('*')
-            .in('transaction_code', transactionCodeCandidates)
-
-        const transaction = transactionCodeCandidates
-            .map(candidate => matchingTransactions?.find(item => item.transaction_code.toUpperCase() === candidate))
-            .find(Boolean)
-        const transactionCode = transaction?.transaction_code || transactionCodeCandidates[0]
-
-        if (findError || !transaction) {
-            console.log('Transaction not found for candidates:', transactionCodeCandidates)
-            await writeWebhookLog(supabase, webhookPayload, {
-                status: 'transaction_not_found',
-                amount,
-                content,
-                transactionCode,
-                message: 'No payment transaction matched this code'
-            })
-            return NextResponse.json({ message: 'Transaction not found' }, { status: 200 })
-        }
-
-        // Verify amount matches (allow ±1000 VND tolerance for rounding)
-        const amountDiff = Math.abs(amount - transaction.amount_vnd)
-        if (amountDiff > 1000) {
-            console.error('Amount mismatch:', {
-                expected: transaction.amount_vnd,
-                received: amount,
-                diff: amountDiff
-            })
-            await writeWebhookLog(supabase, webhookPayload, {
-                status: 'amount_mismatch',
-                amount,
-                content,
-                transactionCode,
-                matchedTransactionId: transaction.id,
-                message: `Expected ${transaction.amount_vnd}, received ${amount}`
-            })
-            return NextResponse.json({ message: 'Amount mismatch' }, { status: 200 })
-        }
-
-        const isInterviewSubscription = transaction.product_type === 'interview_subscription'
-        if (isInterviewSubscription) {
-            const durationDays = Number(transaction.duration_days_snapshot)
-            if (!transaction.interview_plan_id || !Number.isInteger(durationDays) || durationDays <= 0) {
-                throw new Error('Invalid interview subscription snapshot')
+        else if (!code) status = 'no_transaction_code'
+        else {
+            const receiver = matchReceiver(main, va, gateway)
+            if (!receiver) status = 'receiver_review'
+            else {
+                const {data,error} = await db.rpc('settle_sepay_order', {
+                    p_code:code, p_event:event, p_amount:amount, p_account:receiver.accountNo, p_bin:receiver.bankId
+                })
+                if (error || !data?.status) throw new Error('Settlement failed')
+                result = data
+                status = data.status
             }
-            if (transaction.activation_status !== 'activated') {
-                // If activation succeeded but the final payment update failed,
-                // do not grant the same purchased days twice on webhook retry.
-                const { data: existingGrant, error: existingGrantError } = await supabase
-                    .from('user_interview_entitlements')
-                    .select('id')
-                    .eq('user_id', transaction.user_id)
-                    .ilike('notes', `%transaction=${transaction.id}%`)
-                    .maybeSingle()
-                if (existingGrantError) throw existingGrantError
-                if (!existingGrant) {
-                    const { error: activationError } = await supabase.rpc('grant_interview_access', {
-                        p_user_id: transaction.user_id,
-                        p_plan_id: transaction.interview_plan_id,
-                        p_days: durationDays,
-                        p_source: 'sepay',
-                        p_performed_by: null,
-                        p_notes: `SePay ${transactionCode}; transaction=${transaction.id}`
-                    })
-                    if (activationError) throw activationError
-                }
-            }
-        } else {
-            if (transaction.payment_status === 'completed') {
-                return NextResponse.json({ success: true, message: 'Payment already processed' })
-            }
-            const { error: creditError } = await supabase.rpc('increment_user_credits', {
-                p_user_id: transaction.user_id,
-                p_credits: transaction.credits_purchased
-            })
-            if (creditError) throw creditError
         }
-
-        // Mark the payment completed only after the purchased benefit has been
-        // delivered. This keeps failed activations recoverable by webhook retry.
-        const { error: updateError } = await supabase
-            .from('payment_transactions')
-            .update({
-                payment_status: 'completed',
-                activation_status: isInterviewSubscription ? 'activated' : transaction.activation_status,
-                verified_at: new Date().toISOString(),
-                notes: `Auto-approved via SePay webhook. Transfer ID: ${webhookPayload.id}`
-            })
-            .eq('id', transaction.id)
-        if (updateError) throw updateError
-
-        console.log('Successfully processed payment:', {
-            transactionCode,
-            userId: transaction.user_id,
-            productType: transaction.product_type || 'exam_credit'
+        const persisted = status === 'duplicate' ? 'completed' :
+            ['not_incoming','completed','amount_mismatch','no_transaction_code','transaction_not_found'].includes(status)
+                ? status : 'error'
+        const {error} = await db.from('sepay_webhook_logs').insert({
+            sepay_id:event || null, gateway, transaction_date:str(body.transactionDate ?? body.transaction_date),
+            account_number:main, sub_account:va || null, reference_number:str(body.referenceCode ?? body.reference_number),
+            amount_in:direction !== 'out' && Number.isSafeInteger(amount) ? amount : 0, content,
+            transaction_code:code, matched_transaction_id:result?.transaction_id ?? null,
+            product:result?.product, learner_id:result?.learner, status:persisted, message:messages[status], payload:body
         })
-
-        await writeWebhookLog(supabase, webhookPayload, {
-            status: 'completed',
-            amount,
-            content,
-            transactionCode,
-            matchedTransactionId: transaction.id,
-            message: isInterviewSubscription
-                ? `Activated interview access for ${transaction.duration_days_snapshot} days`
-                : `Added ${transaction.credits_purchased} credits`
-        })
-
-        return NextResponse.json({
-            success: true,
-            message: 'Payment processed successfully'
-        })
-    } catch (error: unknown) {
-        const message = error instanceof Error ? error.message : 'Webhook processing failed'
-        console.error('Webhook processing error:', error)
-        if (payload && supabase) {
-            await writeWebhookLog(supabase, payload, {
-                status: 'error',
-                message
-            })
-        }
-        // A processing error must be retried by SePay. Returning 200 here used
-        // to leave paid transactions permanently without their purchased access.
-        return NextResponse.json(
-            { error: message },
-            { status: 500 }
-        )
+        if (error) throw new Error('Audit failed')
+        return ack()
+    } catch (error) {
+        // A retry after a committed payment can safely finish writing the audit log.
+        return NextResponse.json({success:false},{status:error instanceof SyntaxError ? 400 : 503})
     }
 }

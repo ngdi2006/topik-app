@@ -18,15 +18,7 @@ export async function GET() {
             .single()
 
         if (error && error.code === 'PGRST116') {
-            // No record found, create one
-            const { data: newCredits, error: insertError } = await supabase
-                .from('user_exam_credits')
-                .insert({ user_id: user.id, total_credits: 0, used_credits: 0 })
-                .select()
-                .single()
-
-            if (insertError) throw insertError
-            credits = newCredits
+            return NextResponse.json({user_id:user.id,total_credits:0,used_credits:0,remaining_credits:0})
         } else if (error) {
             throw error
         }

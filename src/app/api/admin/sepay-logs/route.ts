@@ -42,6 +42,7 @@ export async function GET(request: NextRequest) {
                 gateway,
                 transaction_date,
                 account_number,
+                sub_account, product, learner_id,
                 reference_number,
                 amount_in,
                 content,

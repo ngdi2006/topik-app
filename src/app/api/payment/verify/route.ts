@@ -69,12 +69,9 @@ export async function POST(request: NextRequest) {
             })
         }
 
-        // In production, this would check with bank API
-        // For now, return pending status
         return NextResponse.json({
-            transaction,
             status: transaction.payment_status,
-            message: 'Đang chờ xác nhận thanh toán. Vui lòng liên hệ admin để kích hoạt.'
+            message: 'Hệ thống đang chờ ngân hàng xác nhận giao dịch.'
         })
     } catch (error: unknown) {
         console.error('Error verifying payment:', error)

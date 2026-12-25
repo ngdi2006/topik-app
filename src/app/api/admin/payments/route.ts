@@ -71,6 +71,12 @@ export async function GET(request: NextRequest) {
         const status = searchParams.get('status') || 'pending'
         const adminClient = createAdminClient()
 
+        if (searchParams.get('summary') === 'totals') {
+            const {data,error} = await adminClient.rpc('payment_totals')
+            if (error) throw error
+            return NextResponse.json(data,{headers:{'Cache-Control':'private, no-store'}})
+        }
+
         if (searchParams.get('summary') === 'attention') {
             const [pendingResult, logsResult] = await Promise.all([
                 adminClient
@@ -244,50 +250,12 @@ export async function POST(request: NextRequest) {
         if (action === 'approve') {
             const isInterviewSubscription = transaction.product_type === 'interview_subscription'
 
-            if (isInterviewSubscription) {
-                const durationDays = Number(transaction.duration_days_snapshot)
-                if (!transaction.interview_plan_id || !Number.isInteger(durationDays) || durationDays <= 0) {
-                    return NextResponse.json({ error: 'Giao dịch thiếu thông tin gói phỏng vấn' }, { status: 400 })
-                }
-
-                const { data: existingGrant, error: existingGrantError } = await adminClient
-                    .from('user_interview_entitlements')
-                    .select('id')
-                    .eq('user_id', transaction.user_id)
-                    .ilike('notes', `%transaction=${transaction.id}%`)
-                    .maybeSingle()
-                if (existingGrantError) throw existingGrantError
-
-                if (!existingGrant) {
-                    const { error: activationError } = await adminClient.rpc('grant_interview_access', {
-                        p_user_id: transaction.user_id,
-                        p_plan_id: transaction.interview_plan_id,
-                        p_days: durationDays,
-                        p_source: 'sepay',
-                        p_performed_by: user.id,
-                        p_notes: `Admin reconciliation ${transaction.transaction_code}; transaction=${transaction.id}`
-                    })
-                    if (activationError) throw activationError
-                }
-            } else {
-                const { error: creditError } = await adminClient.rpc('increment_user_credits', {
-                    p_user_id: transaction.user_id,
-                    p_credits: transaction.credits_purchased
-                })
-                if (creditError) throw creditError
-            }
-
-            const { error: updateError } = await adminClient
-                .from('payment_transactions')
-                .update({
-                    payment_status: 'completed',
-                    activation_status: isInterviewSubscription ? 'activated' : transaction.activation_status,
-                    verified_at: new Date().toISOString(),
-                    verified_by: user.id,
-                    notes: notes || 'Đối soát và kích hoạt thủ công từ trang quản trị'
-                })
-                .eq('id', transaction_id)
-            if (updateError) throw updateError
+            const { data, error } = await adminClient.rpc('settle_sepay_order', {
+                p_code: transaction.transaction_code, p_admin: user.id, p_note: notes || null,
+                p_event: null, p_amount: null, p_account: null, p_bin: null
+            })
+            if (error) throw error
+            if (data?.status !== 'completed') return NextResponse.json({error:'Đơn đã thay đổi. Vui lòng tải lại.'},{status:409})
 
             return NextResponse.json({
                 success: true,
@@ -305,7 +273,7 @@ export async function POST(request: NextRequest) {
                     verified_by: user.id,
                     notes
                 })
-                .eq('id', transaction_id)
+                .eq('id', transaction_id).eq('payment_status', 'pending').select('id').single()
 
             if (updateError) throw updateError
 
